@@ -1,0 +1,3 @@
+<resources>
+    <string name="accessibility_service_description">Hiermee kan Auracast Auto Connect in het Android-dialoogvenster voor audiostreams op \"Luisteren\" tikken voor je goedgekeurde koptelefoons en de uitzending die je hebt ingesteld. De service reageert alleen op de app Instellingen en alleen terwijl een door jou gestarte koppelactie loopt. Er wordt geen andere scherminhoud gelezen of verzameld.</string>
+</resources>

@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name" translatable="false">Auracast Auto Connect</string>
+    <string name="accessibility_service_label" translatable="false">Auracast Auto Connect</string>
+    <string name="accessibility_service_description">Lets Auracast Auto Connect tap \"Listen\" in the Android audio-stream dialog for your whitelisted headphones and the broadcast you configured. The service only reacts to the Settings app and only while a join action that you started is running. It does not read or collect any other screen content.</string>
+</resources>
