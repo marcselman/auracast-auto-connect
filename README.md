@@ -1,125 +1,103 @@
 # Auracast Auto Connect
 
-Android-app (Kotlin, Jetpack Compose) die een goedgekeurde LE Audio-koptelefoon met één druk op de knop laat deelnemen aan een vooraf gekozen Auracast-uitzending. Je hebt er geen root, verborgen API's of Tasker voor nodig.
+Android app that automatically joins whitelisted LE Audio headphones to your preferred Auracast broadcast. No root, no hidden APIs, no Tasker. Kotlin + Jetpack Compose.
 
-Lees eerst [docs/HAALBAARHEID.md](docs/HAALBAARHEID.md): daarin staat waarom de app werkt zoals hij werkt, en wat bewezen is en wat nog getest moet worden.
+Typical use: a TV with an Auracast transmitter (e.g. JBL Smart Tx). You unlock your phone, switch on your headphones, and a moment later they are listening to the TV. You never touch the Android audio-sharing screens yourself.
 
-## Status
+## Features
 
-| Fase | Inhoud | Status |
-|---|---|---|
-| 1 | Project, permissies, apparatenlijst, whitelist, handmatige trigger | gebouwd |
-| 2 | AccessibilityService, uitzending kiezen, koppelen, bevestigen, loggen | **werkt op Pixel 9 Pro** (15-12-2026); bevestiging aangepast in v0.2 |
-| 3 | Automatisch bij verbinden | gebouwd in v0.3, **test 7 op toestel** |
-| 4-5 | Meerdere koptelefoons, tegel, Silent Cinema | nog niet |
+- **Whitelist** of headphones that may be joined. Other devices are never touched.
+- **Preferred broadcast.** Found with a short (15 s) BLE scan, or pasted as an Auracast URI (`BLUETOOTH:UUID:184F;...;;`). The app never joins any other broadcast.
+- **One-tap join** for a connected headset.
+- **Auto join** when a whitelisted headset connects over LE Audio. It waits for the phone to be unlocked (up to 5 minutes), skips duplicate events, never runs two joins at once and retries once.
+- **Shielded join.** A full-screen overlay hides the Settings screens while joining (~2 s). Afterwards you are returned to the app or home screen you came from.
+- **Event log** in the app, also written to logcat (tag `AuracastAuto`) and shareable.
 
-## Hoe het werkt
+## How it works
 
-1. Op het tabblad **Uitzending** doet de app een korte BLE-scan (15 s) en vindt hij de JBL Smart Tx. Uit de advertenties bouwt hij een Auracast-URI (`BLUETOOTH:UUID:184F;BN:...;;`). Die wordt je voorkeursuitzending.
-2. Je zet de Sony op de whitelist.
-3. **Nu aan uitzending koppelen** start de `JoinCoordinator`. Die controleert de whitelist, de voorkeursuitzending, of de koptelefoon via LE Audio verbonden is en of er al een poging loopt.
-4. `AccessibilityAuracastController` opent de Auracast-dialoog van Instellingen (`android.settings.AUDIO_STREAM_DIALOG`, dezelfde ingang als de QR-scanner). Hij controleert dat de dialoog jouw uitzending noemt, tikt op **Luisteren** en wacht tot Instellingen **Nu luisteren** toont.
-5. Instellingen voegt de bron zelf toe aan de koptelefoon. De audio gaat rechtstreeks van de JBL naar de koptelefoon, niet via de telefoon.
+Android has no public API for this. `BluetoothLeBroadcastAssistant` (`addSource()` etc.) is `@SystemApi` and requires `BLUETOOTH_PRIVILEGED`, so a regular app cannot call it.
 
-## Architectuur
+The Android Settings app can, though, and it exposes an exported, permissionless entry point. It is the same one the camera uses when you scan an Auracast QR code:
 
 ```
-ui/                 Compose-schermen + MainViewModel (MVVM)
-bluetooth/          HeadsetRepository: gekoppelde/verbonden apparaten, LE Audio-status, events
-broadcast/          AuracastBroadcast, BroadcastScanner (BLE), BroadcastQrCodec, AdvertisementParser
-data/               SettingsRepository (DataStore): whitelist, voorkeursuitzending, schakelaars
-auracast/           AuracastConnectionController (interface) + AccessibilityAuracastController
-accessibility/      AuracastAccessibilityService (dun), SettingsUiDriver, SettingsUiStrings
-automation/         JoinCoordinator: regels, serialisatie (Mutex), cooldown, status per apparaat
-log/                EventLog: UI + logcat (tag AuracastAuto) + bestand
+action:  android.settings.AUDIO_STREAM_DIALOG   (package com.android.settings)
+extra:   key_broadcast_metadata = "BLUETOOTH:UUID:184F;BN:<base64 name>;AT:..;AD:..;BI:..;AS:..;PI:..;;"
 ```
 
-Een andere koppelmethode (`NativeAuracastController`, `ExternalBleAuracastController`) is één nieuwe klasse plus één regel in `AppContainer`.
+1. The app builds that URI from the broadcast's extended advertising. It reads Broadcast ID (`0x1852`), Public Broadcast features (`0x1856`) and Broadcast Name (AD type `0x30`), plus the advertising SID and PA interval. All of this comes from the public BLE scan API.
+2. It launches the dialog. Settings shows "Listen to audio stream – *name* – [Cancel] [Listen]".
+3. An `AccessibilityService` checks that the dialog names the configured broadcast, then taps **Listen**.
+4. Settings finds the source and calls `addSource()` on the headset itself, as the system app.
+5. The service waits until the stream reaches its final state, then the app returns you to where you were.
 
-## Bouwen en op je Pixel 9 Pro zetten
+The audio goes straight from the transmitter to the headphones. The phone only acts as Broadcast Assistant, and Bluetooth can even be switched off afterwards.
 
-Vereisten: een recente Android Studio (met Android Gradle Plugin 9.5) en Android SDK Platform **37.2**. Studio vraagt zelf om die te installeren. Het project gebruikt Gradle 9.9.4 via de wrapper.
+## Requirements
 
-1. **Telefoon klaarmaken:** Instellingen > Over de telefoon > 7x op *Buildnummer* tikken. Zet daarna onder Systeem > Ontwikkelaarsopties *USB-foutopsporing* aan (of *Draadloze foutopsporing*).
-2. **Project openen:** in Android Studio *File > Open* en kies de map `AuracastAutoConnect`. Wacht tot de Gradle-sync klaar is.
-3. **Installeren:** sluit de Pixel aan, kies hem bovenin als apparaat en druk op **Run ▶**. Vanaf de command line kan het ook: `./gradlew installDebug`.
-4. **Android-versie controleren:** `adb shell getprop ro.build.version.release` en `adb shell getprop ro.build.version.sdk`.
+- Android 16 or later (API 36) with Auracast audio sharing available. Developed and tested on a Pixel 9 Pro running Android 17.
+- LE Audio headphones that can receive broadcasts (BASS). Tested with a Sony WH-CH530.
+- An Auracast transmitter. Tested with a JBL Smart Tx.
+- Android Studio with Android Gradle Plugin 9.5 and SDK Platform 37.2. The project builds with Gradle 9.9.4 via the wrapper.
 
-## Testplan met de Sony WH-CH530 en JBL Smart Tx
+## Build and install
 
-Voer de tests in volgorde uit. Lukt een stap niet, stuur me dan het **Logboek** (tab Logboek > Delen) en waar gevraagd de uitvoer van `adb`.
+1. Enable *Developer options* (tap *Build number* 7×) and *USB debugging* or *Wireless debugging* on the phone.
+2. Open this folder in Android Studio and let Gradle sync.
+3. Run the `app` configuration on your device, or run `./gradlew installDebug`.
 
-### Test 1: Apparaten en whitelist
-1. Open de app en geef de Bluetooth-toestemming.
-2. Zet de Sony aan zodat hij met de Pixel verbindt.
-3. Verwacht: de Sony staat in de lijst als **Verbonden via LE Audio** met **LE Audio, Auracast-ontvanger (BASS)**.
-   - Staat er *klassiek*? Zet dan in Android onder Verbonden apparaten > Sony > *LE Audio* aan.
-4. Zet de whitelist-schakelaar aan.
+Unit tests: `./gradlew testDebugUnitTest`.
 
-### Test 2: JBL vinden
-1. Zet de tv en de JBL aan. Open tab **Uitzending** en kies **Zoeken**.
-2. Verwacht: binnen 15 s verschijnt de JBL met naam en ID. Tik erop en kies **Instellen**. Vraagt hij om een wachtwoord, dan is de uitzending versleuteld: vul de code in.
-3. Kopieer de URI die verschijnt (lang indrukken) voor test 3.
+## Setup on the phone
 
-### Test 3: De kernaanname, zonder app-automatisering
-Dit bewijst dat de dialoog-ingang op jouw Pixel bestaat. Doe dit met de Sony verbonden, en **nog zonder** de toegankelijkheidsservice:
+1. Open the app and grant the Bluetooth permissions.
+2. **Headphones** tab: turn on the whitelist switch for your headset. It should show *Connected via LE Audio*; if it shows *classic*, enable LE Audio for it in Android's Bluetooth device settings.
+3. **Broadcast** tab: tap **Search**, then tap your transmitter and choose **Set**.
+4. Enable the accessibility service: Settings > Accessibility > Downloaded apps > **Auracast Auto Connect**. If it is greyed out, open App info > ⋮ > *Allow restricted settings* first.
+5. Optionally turn on **Auto connect**. *Shield joining* and *Return to previous screen* are on by default.
+
+## Architecture
+
+```
+ui/              Compose screens + MainViewModel (MVVM)
+bluetooth/       HeadsetRepository – bonded/connected devices, LE Audio state, connection events
+broadcast/       AuracastBroadcast, BroadcastScanner (BLE), BroadcastQrCodec, AdvertisementParser
+data/            SettingsRepository (DataStore) – whitelist, preferred broadcast, switches
+auracast/        AuracastConnectionController (interface) + AccessibilityAuracastController
+accessibility/   AuracastAccessibilityService (thin), SettingsUiDriver, SettingsUiStrings,
+                 ShieldOverlay, ForegroundTracker
+automation/      JoinCoordinator (rules, mutex, cooldown, per-device state), AutoJoinTrigger
+log/             EventLog
+```
+
+How to join is isolated behind `AuracastConnectionController`. Adding a `NativeAuracastController` (if Android ever exposes a public API) or an `ExternalBleAuracastController` means one new class and one line in `AppContainer`.
+
+## Known limitations
+
+- **The phone must be unlocked.** Settings does not show over the lock screen, and an app cannot dismiss a secure keyguard. Auto join waits for the unlock instead.
+- **Settings UI dependency.** The view IDs and texts of the Settings dialog and stream page are in `SettingsUiStrings` (English and Dutch). A future Android update may change them. On the Pixel, a playing stream shows the transmitter's program info rather than "Listening now"; the app handles both.
+- **Multiple headsets.** Outside "audio sharing" mode, Settings picks the target sink itself (the first LE Audio device). Joining several headsets reliably is not yet verified.
+- **Google Play.** Using an AccessibilityService for non-accessibility purposes is restricted by Play policy. This app is meant for personal use (sideloaded).
+
+## Roadmap
+
+- [x] Phase 1 – devices, whitelist, manual trigger
+- [x] Phase 2 – accessibility automation via the Settings dialog
+- [x] Phase 3 – auto join on headset connect
+- [ ] Phase 4 – multiple headsets (up to four)
+- [ ] Phase 5 – Quick Settings tile, status overview, "Silent Cinema" mode
+
+## Debugging
+
+```bash
+adb logcat -s AuracastAuto AudioStreamConfirmDialog AudioStreamConfirmDialogActivity \
+  AudioStreamsProgressCategoryController AudioStreamsHelper BtLeBroadcastMetadataExt
+```
+
+Manually test the Settings entry point without the app:
 
 ```bash
 adb shell am start -a android.settings.AUDIO_STREAM_DIALOG -p com.android.settings \
   --es key_broadcast_metadata "'BLUETOOTH:UUID:184F;BN:...;;'"
 ```
 
-(Plak je eigen URI tussen de enkele aanhalingstekens.)
-
-Verwacht: de dialoog "Naar audiostream luisteren" met de JBL-naam. Tik zelf op **Luisteren**. Hoor je het tv-geluid, dan is de kern bewezen.
-
-Stuur me in ieder geval een UI-dump van die dialoog:
-```bash
-adb shell uiautomator dump /sdcard/dialoog.xml && adb pull /sdcard/dialoog.xml
-```
-En na "Luisteren" ook een dump van de pagina Audiostreams (`audiostreams.xml`, hetzelfde commando). Daarmee controleer ik de view-id's en teksten.
-
-### Test 4: Toegankelijkheidsservice aanzetten
-Ga naar Instellingen > Toegankelijkheid > Gedownloade apps > **Auracast Auto Connect** > aan. In de app staat "Toegankelijkheidsservice aan" dan op ✓.
-
-### Test 5: Het eerste doel, koppelen met één knop
-1. Haal de Sony eerst uit de uitzending: koptelefoon uit en weer aan.
-2. Druk in de app op **Nu aan uitzending koppelen**.
-3. Verwacht: Instellingen opent kort, tikt zelf op Luisteren, de JBL-regel gaat van "Verbinden…" naar de programma-info (bij jou "PBP DEMO") en de app springt terug. Het logboek toont stap 1-3 en eindigt met een groene regel. Je hoort tv-geluid.
-
-### Test 6: Randgevallen
-- Druk nog een keer op de knop terwijl de koptelefoon al luistert. Verwacht: gelukt, zonder dubbele bron.
-- Zet de JBL uit en druk op de knop. Verwacht: na ~25 s "niet bevestigd" of een melding van Instellingen, en geen crash.
-- Zet de Sony uit de whitelist. Verwacht: de knop verdwijnt.
-
-### Test 7: Automatisch koppelen (fase 3)
-1. Zet in de app **Automatisch verbinden** aan. Controleer dat de toegankelijkheidsservice aan staat.
-2. Sluit de app (veeg hem weg uit Recent). De service houdt hem op de achtergrond actief.
-3. Ontgrendel de Pixel en zet de Sony uit en weer aan.
-4. Verwacht: ~3 s na het verbinden opent Instellingen vanzelf, de Sony gaat luisteren en de app komt naar voren. In het logboek staat "Automatisch: ... → 'JBL Smart Tx'" met een groene regel.
-5. Variant: zet de Sony aan terwijl de Pixel **vergrendeld** is en ontgrendel binnen 5 minuten. Verwacht: koppelen direct na het ontgrendelen.
-6. Variant: zet de Sony binnen 15 s twee keer aan en uit. Verwacht: geen dubbele of gelijktijdige pogingen (logboek: "overgeslagen" of "er loopt al een koppelactie").
-
-### Test 8: Koppelen afschermen
-1. Laat **Koppelen afschermen** en **Na koppelen terug naar vorig scherm** aan (standaard).
-2. Open een willekeurige app, bv. Chrome, en druk in de app op de knop, of laat de automatische koppeling lopen.
-3. Verwacht: ~2 s een effen scherm "WH-CH530 Mint koppelen aan JBL Smart Tx…", daarna ben je terug in de vorige app of op het startscherm, en de Sony speelt.
-4. Lukt het niet, dan verdwijnt de laag en blijft Instellingen zichtbaar met de foutmelding. Tik op de laag om hem direct weg te halen.
-
-Live meekijken tijdens tests:
-```bash
-adb logcat -s AuracastAuto AudioStreamConfirmDialog AudioStreamConfirmDialogActivity \
-  AudioStreamsProgressCategoryController AudioStreamsHelper BtLeBroadcastMetadataExt
-```
-
-## Bevindingen op de Pixel 9 Pro (v0.2)
-
-- De dialoog-ingang werkt: na "Luisteren" doet Instellingen zelf `addSource()` op de Sony.
-- De dialoog is op de Pixel een standaard AlertDialog (`android:id/button1` = Luisteren), niet de AOSP-`right_button`.
-- Een spelende stream toont op de Pixel **niet** "Nu luisteren", maar de programma-info van de zender ("PBP DEMO"). De app beschouwt de stream daarom als actief bij een samenvatting die geen tussenstand ("Verbinden…", "Onderbroken door host") en geen foutmelding is, en die 1,5 s stabiel blijft. *Aanname:* een niet-verbonden stream toont in deze flow nooit stabiel zijn programma-info.
-
-## Bekende beperkingen
-
-- De telefoon moet ontgrendeld zijn.
-- Teksten en view-id's van Instellingen komen uit AOSP (Engels + Nederlands). Wijkt de Pixel af, dan pas je `SettingsUiStrings` aan.
-- Met meerdere verbonden LE Audio-koptelefoons kiest Instellingen zelf het doel (zie haalbaarheid §5).
+Background research (Dutch): [docs/HAALBAARHEID.md](docs/HAALBAARHEID.md).
